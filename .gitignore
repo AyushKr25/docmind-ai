@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.netlify/
+.env*
+!.env.example
+.work/
+*.log
+*.tsbuildinfo
+coverage/
+playwright-report/
+test-results/
+.DS_Store
