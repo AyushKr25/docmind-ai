@@ -515,18 +515,29 @@ function App() {
           <span className="truncate">{modelName}</span>
           <ChevronDown size={14} />
         </button>
+        {/* Give Stop a separate DOM node so an abort cannot turn its click into a form submit. */}
         {generating ? (
           <button
+            key="stop"
             type="button"
             className="send"
             aria-label="Stop generating"
             title="Stop generating"
-            onClick={() => generating.abort()}
+            onClick={(e) => {
+              e.preventDefault()
+              generating.abort()
+            }}
           >
             <Square size={14} fill="currentColor" />
           </button>
         ) : (
-          <button className="send" aria-label="Send question" disabled={!!busy || !draft.trim()}>
+          <button
+            key="send"
+            type="submit"
+            className="send"
+            aria-label="Send question"
+            disabled={!!busy || !draft.trim()}
+          >
             <ArrowUp size={21} />
           </button>
         )}
