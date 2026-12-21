@@ -22,6 +22,7 @@ import {
   ChartNoAxesColumn,
   LoaderCircle,
   Sparkles,
+  Square,
   CircleHelp,
   ChevronDown,
   TriangleAlert,
@@ -84,6 +85,10 @@ function App() {
   const [busy, wait] = useState('Loading workspace')
   const [error, alert] = useState('')
   const [pending, setPending] = useState('')
+  const [generating, setGenerating] = useState<AbortController>()
+  const [partial, setPartial] = useState('')
+  const [elapsed, setElapsed] = useState(0)
+  const follow = useRef(true)
   const [draft, type] = useState('')
   const [search, searchFor] = useState('')
   const [open, setOpen] = useState(() => innerWidth > 800)
@@ -102,6 +107,7 @@ function App() {
   const log = useRef<HTMLDivElement>(null)
   const lock = useRef(false)
   const show = (d?: Dialog) => {
+    if (pending && d) return
     alert('')
     modal(d)
     searchFor('')
@@ -114,6 +120,7 @@ function App() {
   }
   const start = (id = '') => {
     if (busy) return
+    follow.current = true
     select(id)
     type('')
     show()
@@ -152,6 +159,9 @@ function App() {
       lock.current = false
       wait('')
       setPending('')
+      setGenerating(undefined)
+      setPartial('')
+      setElapsed(0)
     }
   }
   function load(w: Workspace, cloud?: CloudData) {
@@ -230,8 +240,14 @@ function App() {
     localStorage.setItem('dm-theme', dark ? 'dark' : 'light')
   }, [dark])
   useEffect(() => {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight
-  }, [chat, pending, dialog])
+    if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight
+  }, [chat, pending, dialog, partial])
+  useEffect(() => {
+    if (!generating) return
+    const start = Date.now()
+    const tick = window.setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000)
+    return () => clearInterval(tick)
+  }, [generating])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !dialog) narrow()
@@ -351,6 +367,7 @@ function App() {
     run(username ? 'Searching your documents' : 'Finding excerpts', async () => {
       const id = chat?.id || crypto.randomUUID()
       type('')
+      follow.current = true
       setPending(question)
       narrow()
       try {
@@ -369,7 +386,24 @@ function App() {
                 .join('\n')
                 .slice(-1400)
             : ''
-          const text = await onDevice(provider, model, question, refs, prior)
+          const controller = new AbortController()
+          if (provider !== 'browser') {
+            setGenerating(controller)
+            wait('Starting ' + model)
+          }
+          const text = await onDevice(provider, model, question, refs, prior, {
+            signal: controller.signal,
+            progress: (answer) => {
+              wait(answer ? 'Writing answer' : 'Generating answer')
+              setPartial(answer)
+            },
+          })
+          if (controller.signal.aborted) {
+            type(question)
+            return
+          }
+          setGenerating(undefined)
+          wait('Saving answer')
           engine = { provider, model, text }
           if (!username) answer = cited(picked, question, refs, text, services[provider] + ' · ' + model)
         } else if ('key' in choice) {
@@ -391,6 +425,7 @@ function App() {
         select(id)
       } catch (e) {
         type(question)
+        if (e instanceof DOMException && e.name === 'AbortError') return
         throw e
       }
     })
@@ -441,6 +476,7 @@ function App() {
       <textarea
         ref={input}
         rows={1}
+        readOnly={!!pending}
         aria-label="Question"
         maxLength={600}
         placeholder="Ask a question about your documents…"
@@ -479,9 +515,21 @@ function App() {
           <span className="truncate">{modelName}</span>
           <ChevronDown size={14} />
         </button>
-        <button className="send" aria-label="Send question" disabled={!!busy || !draft.trim()}>
-          <ArrowUp size={21} />
-        </button>
+        {generating ? (
+          <button
+            type="button"
+            className="send"
+            aria-label="Stop generating"
+            title="Stop generating"
+            onClick={() => generating.abort()}
+          >
+            <Square size={14} fill="currentColor" />
+          </button>
+        ) : (
+          <button className="send" aria-label="Send question" disabled={!!busy || !draft.trim()}>
+            <ArrowUp size={21} />
+          </button>
+        )}
       </div>
     </form>
   )
@@ -627,7 +675,15 @@ function App() {
         </header>
         {inChat ? (
           <>
-            <div className="thread" ref={log} aria-live="polite">
+            <div
+              className="thread"
+              ref={log}
+              aria-live="polite"
+              onScroll={(e) => {
+                const el = e.currentTarget
+                follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 70
+              }}
+            >
               <div className="column">
                 {chat?.turns.map((t, i) => (
                   <Exchange
@@ -642,7 +698,38 @@ function App() {
                 {pending && (
                   <>
                     <div className="user">{pending}</div>
-                    {working}
+                    {generating || partial ? (
+                      <div className="response streaming" aria-live="off">
+                        <div className="row">
+                          <img src="/mark.svg" width={26} alt="" />
+                          <b>DocMind AI</b>
+                          <small className="truncate">
+                            {services[choice.provider]} · {modelName}
+                          </small>
+                        </div>
+                        {partial && <div className="answer">{partial}</div>}
+                        <div className="generation-status">
+                          <LoaderCircle className="animate-spin" size={15} />
+                          <span className="truncate">{busy}</span>
+                          {generating && (
+                            <>
+                              <time>
+                                {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}
+                              </time>
+                              <button onClick={() => generating.abort()}>Stop</button>
+                            </>
+                          )}
+                        </div>
+                        {!partial && elapsed >= 12 && (
+                          <small>
+                            Large models can take several minutes to load. You can stop and choose a smaller
+                            model.
+                          </small>
+                        )}
+                      </div>
+                    ) : (
+                      working
+                    )}
                   </>
                 )}
               </div>

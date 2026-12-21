@@ -1188,3 +1188,43 @@ footer small {
   outline: 3px solid #9168ff77;
   outline-offset: 2px;
 }
+
+.streaming {
+  padding: 0 0 14px;
+}
+.streaming .answer {
+  white-space: pre-wrap;
+  margin: 12px 0;
+}
+.streaming .answer:after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 1em;
+  background: var(--brand);
+  vertical-align: middle;
+  margin-left: 3px;
+  border-radius: 2px;
+}
+.generation-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.generation-status svg {
+  color: var(--brand);
+}
+.generation-status time {
+  font-variant-numeric: tabular-nums;
+}
+.generation-status button {
+  color: var(--brand);
+  background: var(--tint);
+  padding: 5px 11px;
+}
+.choices .model-size {
+  color: var(--muted);
+}

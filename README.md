@@ -27,6 +27,10 @@ DocMind keeps a selected key in the current tab's memory. The server handles it 
 
 ### Local model setup
 
+DocMind shows Ollama download sizes when available and lists smaller models first. A model can need more memory than its download size. Start with a small chat model if loading is slow. Ollama and LM Studio stream text into the conversation. **Stop** cancels generation and restores your question for editing. Only completed replies are saved.
+
+DocMind allows up to ten minutes for the first data, then three minutes between updates. It requests reduced reasoning from Ollama where supported. Active replies can continue past the previous 160-second limit. A memory error, stalled load and interrupted connection each have separate recovery instructions.
+
 - **Ollama** can serve a downloaded chat model on `127.0.0.1:11434`. Verify it appears in `ollama list`. For the live site, add `https://docmind-ai-ayush.netlify.app` to the comma-separated `OLLAMA_ORIGINS` variable. On Windows, edit the user environment variable, quit Ollama from the system tray and reopen it. Preserve any existing allowed origins. Avoid wildcards. See the [Ollama FAQ](https://docs.ollama.com/faq).
 - **LM Studio** can serve a loaded chat model on `127.0.0.1:1234` via its OpenAI-compatible interface. This option requires local access without a server token. Enable CORS only while needed, keep the service bound to loopback and avoid browsing untrusted sites while it is enabled. See [LM Studio server settings](https://lmstudio.ai/docs/developer/core/server/settings).
 - Allow local network access for the trusted site if prompted. Some browsers block loopback requests from public HTTPS pages. If blocked, use the local edition below. A phone's loopback address points to the phone.

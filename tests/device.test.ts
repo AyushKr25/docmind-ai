@@ -62,3 +62,24 @@ test('browser model releases the local session', async (t) => {
   assert.equal(await onDevice('browser', 'On-device', 'meeting', refs, ''), 'Friday [1]')
   assert.ok(disposed)
 })
+
+test('Ollama offers the smallest download first and requests streamed answers', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    if (url.endsWith('/api/tags'))
+      return Response.json({
+        models: [
+          { name: 'big', size: 19e9 },
+          { name: 'small', size: 2e9 },
+          { name: 'mid', size: 5e9 },
+        ],
+      })
+    assert.equal(url, 'http://127.0.0.1:11434/api/chat')
+    const body = JSON.parse(String(options.body))
+    assert.equal(body.model, 'mid')
+    assert.equal(body.stream, true)
+    assert.equal(body.think, false)
+    return Response.json({ message: { content: 'Friday [1]' }, done: true })
+  })
+  assert.deepEqual(await installed('ollama'), ['small', 'mid', 'big'])
+  assert.equal(await onDevice('ollama', 'mid', 'meeting', refs, ''), 'Friday [1]')
+})

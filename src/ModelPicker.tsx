@@ -11,7 +11,7 @@ import {
   Unplug,
 } from 'lucide-react'
 import { external, services, type Provider, type Choice } from './models.ts'
-import { installed } from './device.ts'
+import { localModels } from './device.ts'
 import { api } from './client.ts'
 
 const groups = ['Search', 'Local model', 'API key'] as const
@@ -40,6 +40,7 @@ export function ModelPicker({
   const [list, models] = useState<string[]>(
     'model' in value && !external(value.provider) ? [value.model] : [],
   )
+  const [sizes, setSizes] = useState<Record<string, number>>({})
   const [error, warn] = useState('')
   const [busy, setBusy] = useState(false)
   const [replace, setReplace] = useState(false)
@@ -47,6 +48,7 @@ export function ModelPicker({
   const existing = !replace && value.provider === p && 'key' in value
   const secret = existing ? value.key : key.trim()
   function change(provider: Provider) {
+    setSizes({})
     choose(provider)
     warn('')
     type('')
@@ -58,16 +60,18 @@ export function ModelPicker({
     warn('')
     setBusy(true)
     models([])
-    select('')
     try {
-      const found = external(p)
-        ? (await api<{ models: string[] }>('models', { provider: p, key: secret })).models
-        : p === 'ollama' || p === 'studio'
-          ? await installed(p)
-          : []
+      let found: string[] = []
+      if (external(p))
+        found = (await api<{ models: string[] }>('models', { provider: p, key: secret })).models
+      else if (p === 'ollama' || p === 'studio') {
+        const items = await localModels(p)
+        setSizes(Object.fromEntries(items.map((item) => [item.id, item.bytes ?? 0])))
+        found = items.map((item) => item.id)
+      }
       if (!found.length) throw Error('No chat models found. Check your provider or local installation.')
       models(found)
-      select(found[0])
+      select(found.includes(model) ? model : found[0])
     } catch (e) {
       warn(e instanceof Error ? e.message : 'Unable to list models.')
     } finally {
@@ -204,10 +208,19 @@ export function ModelPicker({
                       Choose a model
                     </option>
                     {list.map((id) => (
-                      <option key={id}>{id}</option>
+                      <option key={id} value={id}>
+                        {id}
+                        {sizes[id] ? ' · ' + (sizes[id] / 1e9).toFixed(1) + ' GB' : ''}
+                      </option>
                     ))}
                   </select>
                 </label>
+              )}
+              {p === 'ollama' && list.length > 0 && (
+                <small className="model-size">
+                  {sizes[model] >= 10e9 ? 'This large model may take several minutes to load. ' : ''}Smaller
+                  models generally start faster. Memory use can differ from download size.
+                </small>
               )}
               {external(p) && (
                 <label>

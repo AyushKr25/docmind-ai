@@ -1,4 +1,5 @@
-import { instructions, prompt, services, type LocalProvider } from './models.ts'
+import { instructions, prompt, type LocalProvider } from './models.ts'
+import { localRequest, type Generation } from './localStream.ts'
 import type { Passage } from './core.ts'
 export const local = !!document.querySelector('meta[name="docmind-local"]')
 export const preview = !local && import.meta.env?.VITE_GUEST_PREVIEW === '1'
@@ -12,41 +13,28 @@ const engine = (
   }
 ).LanguageModel
 export const ready = async () => (await engine?.availability().catch(() => null)) === 'available'
-const loopback = { ollama: 'http://127.0.0.1:11434', studio: 'http://127.0.0.1:1234' }
-async function request(provider: LocalProvider, path: string, body?: object) {
-  try {
-    const res = await fetch(loopback[provider] + path, {
-      redirect: 'error',
-      credentials: 'omit',
-      cache: 'no-store',
-      method: body ? 'POST' : 'GET',
-      headers: body ? { 'Content-Type': 'application/json' } : {},
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(body ? 160000 : 12000),
-    })
-    if (!res.ok) throw Error()
-    return await res.json()
-  } catch {
-    throw Error(
-      'Cannot reach ' +
-        services[provider] +
-        ' on this device. Check the local server, model and origin settings under Choose model.',
+export type InstalledModel = { id: string; bytes?: number }
+export async function localModels(p: LocalProvider, signal?: AbortSignal): Promise<InstalledModel[]> {
+  const data = await localRequest(p, undefined, { signal })
+  const rows = p === 'ollama' ? data?.models : data?.data
+  if (!Array.isArray(rows)) throw Error('The local server returned an invalid model list.')
+  const found: InstalledModel[] = []
+  for (const r of rows) {
+    if (!r || r.remote_model || r.remote_host) continue
+    const id = p === 'ollama' ? r.name : r.id
+    if (
+      typeof id !== 'string' ||
+      !/^[a-zA-Z0-9_.:/@+\-]{1,150}$/.test(id) ||
+      /(?:[:\-]cloud(?:$|[-:])|embed)/i.test(id)
     )
+      continue
+    const bytes = Number.isFinite(r.size) && r.size > 0 ? r.size : undefined
+    found.push({ id, bytes })
   }
+  return found.sort((a, b) => (a.bytes ?? Infinity) - (b.bytes ?? Infinity))
 }
-export async function installed(p: LocalProvider): Promise<string[]> {
-  const data = await request(p, p === 'ollama' ? '/api/tags' : '/v1/models')
-  const rows = p === 'ollama' ? data.models : data.data
-  if (!Array.isArray(rows)) throw Error('The local server returned an invalid list.')
-  return rows
-    .filter((r) => !r.remote_model && !r.remote_host)
-    .map((r) => (p === 'ollama' ? r.name : r.id))
-    .filter(
-      (m): m is string =>
-        typeof m === 'string' &&
-        /^[a-zA-Z0-9_.:/@+\-]{1,150}$/.test(m) &&
-        !/(?:[:\-]cloud(?:$|[-:])|embed)/i.test(m),
-    )
+export async function installed(p: LocalProvider, signal?: AbortSignal) {
+  return (await localModels(p, signal)).map((m) => m.id)
 }
 export async function onDevice(
   provider: LocalProvider | 'browser',
@@ -54,7 +42,8 @@ export async function onDevice(
   q: string,
   refs: Passage[],
   prior: string,
-) {
+  options: Generation = {},
+): Promise<string> {
   const content = prompt(q, refs, prior)
   if (provider === 'browser') {
     if (!engine || !(await ready()))
@@ -66,29 +55,25 @@ export async function onDevice(
       session.destroy()
     }
   }
-  if (!(await installed(provider)).includes(model))
+  if (!(await installed(provider, options.signal)).includes(model))
     throw Error('That model is no longer installed. Choose another local model.')
   const messages = [
     { role: 'system', content: instructions },
     { role: 'user', content },
   ]
-  const result =
+  // Keep the smaller context for short questions, especially on shared-memory GPUs.
+  const num_ctx = content.length <= 3800 ? 4096 : 8192
+  return localRequest(
+    provider,
     provider === 'ollama'
-      ? await request(provider, '/api/chat', {
+      ? {
           model,
-          stream: false,
+          stream: true,
+          think: false,
           messages,
-          options: { num_predict: 1024, temperature: 0.15, num_ctx: 8192 },
-        })
-      : await request(provider, '/v1/chat/completions', {
-          model,
-          messages,
-          stream: false,
-          max_tokens: 1024,
-          temperature: 0.15,
-        })
-  const text = result.message?.content ?? result.choices?.[0]?.message?.content
-  if (typeof text !== 'string' || !text.trim())
-    throw Error('The selected model returned an empty answer. Try a different chat model.')
-  return text.trim()
+          options: { num_ctx, num_predict: 1536, temperature: 0.15 },
+        }
+      : { model, messages, stream: true, max_tokens: 1536, temperature: 0.15 },
+    options,
+  )
 }
