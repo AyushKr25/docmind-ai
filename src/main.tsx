@@ -26,16 +26,7 @@ import {
   ChevronDown,
   TriangleAlert,
 } from 'lucide-react'
-import {
-  excerpts,
-  MAX_FILES,
-  purge,
-  type Chat,
-  type Passage,
-  type Source,
-  type Usage,
-  type Workspace,
-} from './core.ts'
+import { excerpts, MAX_FILES, purge, type Chat, type Passage, type Source, type Workspace } from './core.ts'
 import {
   guest,
   persist,
@@ -59,12 +50,16 @@ import {
 } from './components.tsx'
 import { parseFile } from './files.ts'
 import { local, preview, ready, onDevice } from './device.ts'
+import { getSettings, oauthLogin, handleAuthCallback, logout as identityLogout } from '@netlify/identity'
+import { type Choice, rank, cited, services } from './models.ts'
+import { ModelPicker } from './ModelPicker.tsx'
 import { samples } from './samples.ts'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
 
 type Dialog =
   | 'Sign in'
+  | 'Choose model'
   | 'Documents'
   | 'Workspace & usage'
   | 'Search chats'
@@ -78,7 +73,11 @@ function App() {
   const { docs, chats } = work
   const [device, setDevice] = useState(false)
   const [username, setUser] = useState('')
-  const [usage, setUsage] = useState<Usage>()
+  const [choice, setChoice] = useState<Choice>({ provider: 'search' })
+  const [google, setGoogle] = useState(false)
+  const hosted = !local && !preview && location.protocol === 'https:'
+  const modelName =
+    'model' in choice ? choice.model : choice.provider === 'browser' ? services.browser : 'Choose model'
   const [selected, choose] = useState<string[]>([])
   const [current, select] = useState('')
   const [dialog, modal] = useState<Dialog>()
@@ -159,7 +158,7 @@ function App() {
     setWork({ docs: w.docs, chats: w.chats })
     choose(w.docs.map((d) => d.id))
     setUser(cloud?.username || '')
-    setUsage(cloud?.usage)
+    setChoice({ provider: 'search' })
     select('')
     type('')
     see(undefined)
@@ -170,6 +169,27 @@ function App() {
   useEffect(() => {
     run('Loading workspace', async () => {
       void ready().then(setDevice)
+      if (hosted) {
+        const started = Number(sessionStorage.getItem('dm-oauth'))
+        sessionStorage.removeItem('dm-oauth')
+        if (started && Date.now() - started < 900000) {
+          try {
+            if (new URLSearchParams(location.hash.slice(1)).has('error')) throw Error('Sign-in cancelled')
+            const callback = await handleAuthCallback()
+            if (callback?.type === 'oauth' && callback.user) {
+              await api('google')
+              localStorage.setItem('dm-cloud', 'google')
+              notifySession()
+            } else if (callback) throw Error('Google required')
+          } catch {
+            window.history.replaceState(null, '', location.pathname)
+            await identityLogout().catch(() => {})
+            load(await guest())
+            alert('Google sign-in could not be completed. Please try again.')
+            return
+          }
+        } else if (location.hash) window.history.replaceState(null, '', location.pathname)
+      }
       if (!preview && localStorage.getItem('dm-cloud')) {
         try {
           const w = await workspace()
@@ -184,6 +204,26 @@ function App() {
       }
       load(await guest())
     })
+  }, [])
+  useEffect(() => {
+    if (dialog === 'Sign in' && hosted && !google)
+      void getSettings()
+        .then((s) => setGoogle(!!s.providers.google))
+        .catch(() => {})
+  }, [dialog, hosted, google])
+  useEffect(() => {
+    const refresh = (e: StorageEvent) => {
+      if (e.key === 'dm-session-change') location.reload()
+    }
+    window.addEventListener('storage', refresh)
+    const resume = (e: PageTransitionEvent) => {
+      if (e.persisted) location.reload()
+    }
+    window.addEventListener('pageshow', resume)
+    return () => {
+      window.removeEventListener('storage', refresh)
+      window.removeEventListener('pageshow', resume)
+    }
   }, [])
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
@@ -224,15 +264,31 @@ function App() {
     if (!username) await persist(w)
     setWork(w)
   }
+  const notifySession = () => localStorage.setItem('dm-session-change', crypto.randomUUID())
   const login = (method: string, data: object) =>
     run('Opening workspace', async () => {
+      if (method === 'google') {
+        sessionStorage.setItem('dm-oauth', String(Date.now()))
+        try {
+          oauthLogin('google')
+        } catch (e) {
+          if (e instanceof Error && e.message === 'Redirecting to OAuth provider') return
+          sessionStorage.removeItem('dm-oauth')
+          throw Error('Could not start Google sign-in.')
+        }
+      }
+      if (method === 'logout') setChoice({ provider: 'search' })
       await api(method, data)
       if (method === 'logout') {
+        const wasGoogle = localStorage.getItem('dm-cloud') === 'google'
         localStorage.removeItem('dm-cloud')
+        notifySession()
+        if (wasGoogle) await identityLogout().catch(() => {})
         load(await guest())
         return
       }
       localStorage.setItem('dm-cloud', '1')
+      notifySession()
       const w = await workspace()
       load(w, w)
       narrow()
@@ -248,13 +304,12 @@ function App() {
           throw Error('A file named ' + file.name + ' already exists. Rename it or remove the old copy.')
         let d = await parseFile(file)
         if (username) {
-          wait(local ? 'Indexing with Ollama' : 'Indexing in the cloud')
+          wait('Indexing document')
           const form = new FormData()
           form.set('file', file)
           form.set('pages', JSON.stringify(d.pages))
-          const result = await api<{ doc: Source; usage: Usage }>('upload', form)
+          const result = await api<{ doc: Source }>('upload', form)
           d = result.doc
-          setUsage(result.usage)
         } else await original(d, file)
         next = [d, ...next]
         await save({ docs: next, chats })
@@ -300,13 +355,32 @@ function App() {
       narrow()
       try {
         let next: Chat
+        const provider = choice.provider
+        let engine: unknown = choice
+        let answer
+        if (provider === 'ollama' || provider === 'studio' || provider === 'browser') {
+          const model = 'model' in choice ? choice.model : 'On-device'
+          wait('Asking ' + services[provider])
+          const refs = rank(picked, question)
+          const prior = chat?.scope.every((id) => selected.includes(id))
+            ? chat.turns
+                .slice(-2)
+                .map((t) => t.question + '\n' + t.text.slice(0, 400))
+                .join('\n')
+                .slice(-1400)
+            : ''
+          const text = await onDevice(provider, model, question, refs, prior)
+          engine = { provider, model, text }
+          if (!username) answer = cited(picked, question, refs, text, services[provider] + ' · ' + model)
+        } else if ('key' in choice) {
+          if (!username) throw Error('Sign in before connecting your API key.')
+          wait('Asking ' + services[provider])
+        }
         if (username) {
-          const result = await api<{ chat: Chat; usage: Usage }>('ask', { question, ids: selected, id })
+          const result = await api<{ chat: Chat }>('ask', { question, ids: selected, id, engine })
           next = result.chat
-          setUsage(result.usage)
         } else {
-          const matches = excerpts(picked, question)
-          const turn = { question, ...(device ? await onDevice(question, matches) : matches) }
+          const turn = { question, ...(answer ?? excerpts(picked, question)) }
           next = {
             id,
             scope: [...new Set([...(chat?.scope || []), ...selected])],
@@ -391,11 +465,19 @@ function App() {
         </button>
         <div className="rule" />
         <SourceSelector docs={docs} selected={selected} toggle={toggle} add={add} />
-        <button type="button" className="mode ml-auto" onClick={() => show('Workspace & usage')}>
-          {username ? <Sparkles size={15} /> : <Monitor size={15} />}
-          <span>
-            {username ? (local ? 'Llama 3.2' : 'Cloud AI') : device ? 'On-device AI' : 'Local search'}
-          </span>
+        <button
+          type="button"
+          className="mode ml-auto"
+          disabled={!!busy}
+          title={modelName}
+          aria-label={
+            'Choose model, current mode ' + (choice.provider === 'search' ? services.search : modelName)
+          }
+          onClick={() => show('Choose model')}
+        >
+          <Sparkles size={15} />
+          <span className="truncate">{modelName}</span>
+          <ChevronDown size={14} />
         </button>
         <button className="send" aria-label="Send question" disabled={!!busy || !draft.trim()}>
           <ArrowUp size={21} />
@@ -476,7 +558,7 @@ function App() {
           <span className="truncate">
             {username || 'Guest workspace'}
             <small>
-              {username ? (local ? 'Local AI workspace' : 'Cloud workspace') : 'Saved on this device'}
+              {username ? (local ? 'Local workspace' : 'Cloud workspace') : 'Saved on this device'}
             </small>
           </span>
           <ChartNoAxesColumn className="ml-auto" size={18} />
@@ -584,9 +666,9 @@ function App() {
                 {picked.length
                   ? picked.every((d) => d.sample)
                     ? 'Explore the sample files or upload your own to get started.'
-                    : username
+                    : choice.provider !== 'search'
                       ? 'Get answers with citations from your selected sources.'
-                      : 'Find relevant passages across your selected sources.'
+                      : 'Search your sources or choose a model for AI answers.'
                   : docs.length
                     ? 'Choose a source to start your chat.'
                     : 'Upload a PDF, Word document or text file to get started.'}
@@ -624,8 +706,28 @@ function App() {
       />
       {dialog && (
         <Modal title={dialog} close={close}>
-          {dialog === 'Sign in' && <Auth submit={login} busy={!!busy} />}
-          {dialog === 'Workspace & usage' && <UsagePanel usage={usage} signIn={() => show('Sign in')} />}
+          {dialog === 'Sign in' && <Auth google={google} submit={login} busy={!!busy} />}
+          {dialog === 'Workspace & usage' && (
+            <UsagePanel
+              count={docs.length}
+              signed={!!username}
+              choose={() => show('Choose model')}
+              signIn={() => show('Sign in')}
+            />
+          )}
+          {dialog === 'Choose model' && (
+            <ModelPicker
+              value={choice}
+              signed={!!username}
+              browserAI={device}
+              signIn={() => show('Sign in')}
+              apply={(v) => {
+                setChoice(v)
+                show()
+                input.current?.focus()
+              }}
+            />
+          )}
           {dialog === 'Documents' && (
             <>
               <Library
@@ -683,8 +785,8 @@ function App() {
                   : preview
                     ? 'Guest files stay in this browser.'
                     : username
-                      ? 'Originals are stored in Netlify Blobs. Text goes through Netlify AI Gateway for search and answers.'
-                      : 'Files stay in this browser. Sign in before uploading for cloud AI.'}
+                      ? 'Files sync privately to your account. Uploads and indexing use no AI service.'
+                      : 'Files stay in this browser. Sign in before uploading for cloud sync.'}
               </small>
             </>
           )}

@@ -1,65 +1,65 @@
 # DocMind AI
 
-[Open the live app](https://docmind-ai-ayush.netlify.app) · [Netlify project](https://app.netlify.com/projects/docmind-ai-ayush)
+[Open DocMind AI](https://docmind-ai-ayush.netlify.app) · [Netlify project](https://app.netlify.com/projects/docmind-ai-ayush)
 
-Ask questions across PDFs, Word documents and text files, then open the numbered citations to check the original passages. DocMind runs as a public web app with separate personal workspaces.
+Ask questions about PDFs, Word documents and plain text. Open a numbered citation to check its passage. Anyone with the link can try the guest workspace. Each signed-in account has its own documents and history.
 
-## Try it
+## Quick start
 
-1. Open the site and choose **Key dates**. The sample answer cites the launch date on page 2 of the product brief.
-2. Click the citation to see the highlighted passage. Check or uncheck sources to change the search scope.
-3. For cloud AI, select **Sign in → New to DocMind? Create account**. Use a unique username and a password of 12–128 characters. Save the password securely. There is no email recovery.
-4. Upload a file while signed in, select it and ask a question. Try the [sample field notes](examples/field-notes.txt) and ask “When should the instruments be collected?”
-5. Search chat history with **Ctrl K**, export a conversation with the download button or open **Documents** to preview, download and remove files. Deleting a document also removes every conversation that used it.
+1. Open **Key dates** to find the launch date in the samples. Select the numbered citation to see page 2 of the product brief.
+2. For a private cloud workspace, open **Sign in → Continue with Google** or create a username and password. Google sign-in identifies the account and requires no Gmail inbox access. A username and a Google account open separate workspaces. Existing passwords still work. Username accounts have no email recovery.
+3. Upload files after signing in to sync them. Guest documents remain in the original browser. Try the [sample field notes](examples/field-notes.txt) and ask “When should the instruments be collected?”
+4. Select sources and open **Choose model** in the question box. The default search quotes source passages. Local models and API providers generate answers with citations.
+5. Search chats with **Ctrl K** and export with the download button. Open **Documents** to preview, download or remove a file. Removing a file also deletes every conversation that used it.
 
-### Where the data goes
+## Choose how to answer
 
-| Mode | Search and answers | Storage |
+| Choice | Setup | Where the question goes |
 | --- | --- | --- |
-| Guest | Keyword search with quoted text. If a compatible browser already has an on-device language model ready, it can synthesize a cited answer. | IndexedDB on that browser. Clearing browser data removes this workspace. |
-| Signed in on Netlify | OpenAI embeddings, pgvector cosine search and GPT-4o mini via Netlify AI Gateway | Original files in Netlify Blobs. Parsed text, vector index, chat history and account information in Netlify Database. |
-| Local Ollama server | Hashed term vectors with pgvector and Llama 3.2 for generation | PGlite and original files on the local computer. Separate accounts from the hosted site. |
+| Source search | Default. No key or model. | Guest search runs in the browser. Signed-in search runs on the workspace server. |
+| Ollama or LM Studio | Start a local server, then choose **Local model → Find installed models**. Select a chat model and confirm. | The browser sends the prompt to a loopback address on the user's own computer. Signed-in chats and documents still sync to the workspace server. |
+| Browser AI | Available under **Local model** when the browser reports a ready on-device language model. | Generation runs in the browser. The same storage rules apply. |
+| OpenAI, Anthropic or Google Gemini | Sign in, choose **API key**, select a provider and enter a personal key. List models or enter a compatible chat model ID. | The workspace server forwards that key, question, selected passages and limited chat context to the chosen provider over HTTPS. |
 
-Guest uploads never automatically sync. Upload again after signing in to index the file in the account. Cloud document text is sent to AI Gateway for embeddings. The model receives the question, retrieved passages and limited conversation context. Use guest or local mode for files that must remain on your machine. Do not use this portfolio app for regulated or highly sensitive records.
+DocMind does not use Netlify AI Gateway for uploads, indexing, model discovery or answers. The app contains no shared model key. Each provider enforces the user's own API limits, permissions and prices. A consumer chat subscription may exclude API requests. See [OpenAI API billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform) and [Anthropic API billing](https://support.claude.com/en/articles/9876003-why-is-claude-api-usage-billed-separately-from-my-paid-claude-plan).
 
-## How a cloud answer is produced
+DocMind keeps a selected key in the current tab's memory. The server handles it transiently on each provider request. The application never writes keys to browser storage, databases, chats or logs. To forget the key, choose **Disconnect**, switch to another provider or search, reload or sign out. Use restricted keys and set spending limits at the provider. Only use a deployment you trust. If an API request fails, the app does not retry automatically or switch to a different provider.
 
-```mermaid
-flowchart LR
-  A[Browser] -->|Extract PDF pages, DOCX paragraphs or text| B[Netlify Function]
-  B -->|Original file| C[Netlify Blobs]
-  B -->|Page-aware chunks| D[AI Gateway embeddings]
-  D --> E[(Postgres with pgvector)]
-  A -->|Selected sources and question| B
-  B -->|Embed question| D
-  B -->|Filter by account and document IDs| E
-  E -->|Nearest passages| F[AI Gateway chat model]
-  F -->|Answer and reference numbers| B
-  B -->|Answer with source previews| A
-```
+### Local model setup
 
-The function retrieves five passages and adds coverage for missing documents on broad questions. It validates citation numbers against the retrieved passages before saving the response. Check the underlying sources because a valid citation number cannot guarantee a correct interpretation. When generation fails or a request limit is reached, the interface labels quoted source excerpts explicitly.
+- **Ollama** can serve a downloaded chat model on `127.0.0.1:11434`. Verify it appears in `ollama list`. For the live site, add `https://docmind-ai-ayush.netlify.app` to the comma-separated `OLLAMA_ORIGINS` variable. On Windows, edit the user environment variable, quit Ollama from the system tray and reopen it. Preserve any existing allowed origins. Avoid wildcards. See the [Ollama FAQ](https://docs.ollama.com/faq).
+- **LM Studio** can serve a loaded chat model on `127.0.0.1:1234` via its OpenAI-compatible interface. This option requires local access without a server token. Enable CORS only while needed, keep the service bound to loopback and avoid browsing untrusted sites while it is enabled. See [LM Studio server settings](https://lmstudio.ai/docs/developer/core/server/settings).
+- Allow local network access for the trusted site if prompted. Some browsers block loopback requests from public HTTPS pages. If blocked, use the local edition below. A phone's loopback address points to the phone.
+- For documents that must remain on the computer, use **guest mode and a local model** or the local edition with local generation. Clearing browser data removes guest content. Choosing a local model in a signed-in cloud workspace keeps generation local while syncing the files and conversation.
 
-## Running locally
+## Retrieval and privacy
 
-Use Node.js 24 and npm. From the repository root run
+The browser extracts text, preserving PDF page numbers. The signed-in backend stores originals in Netlify Blobs. Postgres stores account data, parsed text, chat history and a pgvector index. Each request checks the current account and the selected document IDs.
+
+The app splits pages into passages and builds normalized term-frequency vectors with local code. The ranking favors matching words, so paraphrases with different vocabulary can be missed. Documents from earlier deployments get the new index before their first API answer. The browser runs equivalent ranking for local models. Source search uses sentence-level keyword scoring.
+
+Generated answers use up to five ranked passages plus extra document coverage for broad questions. Recent context is limited to two turns and omitted if the earlier source scope includes a deselected document. Start a new chat to avoid sharing earlier context with a new provider. If a model supplies invalid citation numbers, the app shows matching excerpts. A valid citation number does not ensure the model interpreted the passage correctly.
+
+Google sign-in uses `@netlify/identity`. The function checks the provider and verified Identity subject on the server. It never uses an email supplied by the client to link accounts. Passwords use salted scrypt. Seven-day random session tokens are stored as digests with Secure, HttpOnly and SameSite=Strict cookies. The API checks the request origin, uses parameterized SQL and serves downloads as attachments. Avoid regulated or highly sensitive records.
+
+## Running and testing locally
+
+Use Node.js 24 and npm from the repository root.
 
 ```sh
 npm ci
 npm test
 npm run build
+npm run local
 ```
 
-- `npm run dev` launches the Vite frontend for guest development. The cloud routes require a backend.
-- `npm run local` builds the app and serves the full local edition at [127.0.0.1:4188](http://127.0.0.1:4188). Have Ollama running on its default loopback port with `llama3.2:3b` installed. Check with `ollama list`. Create a local DocMind account to use the model.
-- Local account files and database live in `.docmind-ai` under the local application data directory on Windows or the home directory on other systems. These stay outside Git. Stop the server with Ctrl+C.
-- `npm test` applies both SQL migrations to temporary PGlite with pgvector. It tests account isolation, login, logout, upload, retrieval, quotas, source selection, citations and cascading deletion with deterministic AI and file fixtures.
+The local edition runs at [127.0.0.1:4188](http://127.0.0.1:4188) with its own username accounts, files and PGlite database under `.docmind-ai` in the local application data directory on Windows or the home directory elsewhere. Google sign-in requires Netlify. Stop the local server with Ctrl+C. For guest frontend development, use `npm run dev`.
 
-## Netlify deployment
+Tests apply all SQL migrations in temporary PGlite with pgvector. They verify retrieval, citations, account isolation, session handling, upload, deletion, model routing and quota errors. Simulated Identity and provider responses allow tests to run without real keys or charges.
 
-This repository uses manual publishing to avoid consuming credits on every push. Production serves only `dist/`. The repository, local files, deployment state and server source stay outside the static publish directory.
+## Production
 
-With the Netlify CLI authenticated to the intended **Free** team, link the site and check the selected account before deploying.
+Production uses manual publishing to avoid a deployment for every push. Serve only `dist/` as static content. The Netlify CLI packages `netlify/functions/workspace.mts` and applies SQL migrations in `netlify/database/migrations/`. Keep Identity enabled with Google in [Registration and login](https://docs.netlify.com/manage/security/secure-access-to-sites/identity/registration-login/). The default provider configuration requires no personal Google client secret. Never commit credentials.
 
 ```sh
 npx netlify-cli link --name docmind-ai-ayush
@@ -68,25 +68,10 @@ npm test
 npx netlify-cli deploy --prod
 ```
 
-Netlify builds the frontend, packages `netlify/functions/workspace.mts`, provisions Postgres and applies migrations from `netlify/database/migrations/`. Keep AI features enabled and let Netlify supply runtime credentials. No personal AI keys are needed. Never commit a database URL, OAuth token, cookie or provider API key. Production is public and preview deploys require Netlify team login.
+Check the linked Free team before publishing. Production is public. Preview deploys require team login.
 
-## Limits and cost controls
+### Limits and costs
 
-- Free hosting has a shared monthly credit allowance. Production deploys, bandwidth, functions, AI usage and database activity draw from it. A team that runs out can have all its projects paused. Keep the team on Free with automatic top-ups disabled.
-- DocMind reserves up to **20 cloud uploads or questions per UTC day and 140 per UTC calendar month**, shared across accounts. Failed upstream calls count. Reservations use a Postgres transaction lock. These limits do not measure total Netlify credits or guarantee continuous availability.
-- Open **Workspace & usage** for app counters. Check the Netlify team dashboard for billing usage and platform email alerts. Review [Free plan limits](https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/credit-based-pricing-plans/) and [credit monitoring](https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/monitor-usage-for-credit-based-plans/).
-- API limit of 24 requests per IP per minute. Ten files per workspace, up to 3 MiB per file, 100 PDF pages, 60,000 characters and 100 chunks. Up to 20 chats with 20 recent exchanges each.
-- PDF page numbers come from the file. DOCX and TXT use text references because pagination depends on the viewer. Scanned images require OCR before upload. Encrypted documents are unsupported.
-
-## Security and code map
-
-Account passwords use salted scrypt. Random session identifiers are stored as digests with a seven-day expiry. Session cookies are Secure, HttpOnly and SameSite=Strict. The API accepts same-origin POST requests, checks ownership on data access, parameterizes SQL and serves downloads as attachments. The public site allows registration. Abuse can consume shared resources even without access to someone else's files.
-
-| Path | Responsibility |
-| --- | --- |
-| `src/main.tsx`, `src/components.tsx` | Workspace, chat, source selection, previews, dialogs, responsive layout |
-| `src/files.ts`, `src/core.ts` | Parsing, chunking, matching, citations and guest storage rules |
-| `server/router.ts`, `server/account.ts` | Validated API, quotas, account isolation and sessions |
-| `server/gateway.ts`, `server/local.ts` | Managed model adapter and optional local server |
-| `netlify/` | Serverless entry point, schema and database operations |
-| `tests/` | Retrieval and integration tests |
+- Ten documents per workspace, up to 3 MiB each, 100 pages, 60,000 characters and 100 chunks per file. Encrypted files are unsupported. Scans need OCR first. DOCX and TXT citations use text references.
+- Up to 20 chats with 20 recent exchanges each. The hosted API is limited to 24 requests per IP per minute. The previous daily and monthly AI counters are retired.
+- Regular hosting, bandwidth, functions, storage, database activity and production deployments can consume the shared Netlify allowance. There is no guaranteed daily number of uploads or questions. Public traffic can exhaust a free plan. Keep automatic top-ups disabled and check the team dashboard and email alerts. See [Free plan limits](https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/credit-based-pricing-plans/) and [credit monitoring](https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/monitor-usage-for-credit-based-plans/).

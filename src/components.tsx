@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import { local, preview } from './device.ts'
 import Markdown from 'react-markdown'
-import { DAILY_LIMIT, MONTH_LIMIT, type Source, type Usage, type Turn, type Passage } from './core.ts'
+import { MAX_FILES, type Source, type Turn, type Passage } from './core.ts'
 import { locationText } from './client.ts'
 
 export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
@@ -63,15 +63,47 @@ export function FileIcon({ name }: { name: string }) {
     </span>
   )
 }
-export function Auth({ submit, busy }: { submit: (method: string, data: object) => void; busy: boolean }) {
+export function Auth({
+  submit,
+  busy,
+  google,
+}: {
+  google: boolean
+  submit: (method: string, data: object) => void
+  busy: boolean
+}) {
   const [signup, toggle] = useState(false)
   return (
     <>
       <p className="muted">
         {local
-          ? 'Create a local account to use Ollama and save your files on this computer.'
-          : 'Use cloud AI and sync your private documents and chats. Guest files stay on this device.'}
+          ? 'Create a local account to save your files on this computer.'
+          : 'Sync private documents and chats across devices. Guest files stay in this browser.'}
       </p>
+      {google && (
+        <>
+          <button className="google" disabled={busy} onClick={() => submit('google', {})}>
+            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.71v2.26h2.91c1.7-1.57 2.69-3.88 2.69-6.61Z"
+              />
+              <path
+                fill="#34A853"
+                d="M9 18c2.43 0 4.47-.81 5.96-2.19l-2.91-2.26c-.81.54-1.84.86-3.05.86-2.34 0-4.33-1.58-5.04-3.71H.95v2.33A9 9 0 0 0 9 18Z"
+              />
+              <path fill="#FBBC05" d="M3.96 10.7a5.41 5.41 0 0 1 0-3.4V4.97H.95a9 9 0 0 0 0 8.06Z" />
+              <path
+                fill="#EA4335"
+                d="M9 3.58c1.32 0 2.51.46 3.44 1.35l2.58-2.58A8.64 8.64 0 0 0 9 0 9 9 0 0 0 .95 4.97L3.96 7.3C4.67 5.16 6.66 3.58 9 3.58Z"
+              />
+            </svg>{' '}
+            Continue with Google
+          </button>
+          <small className="google-note">Google and username sign-ins open separate workspaces.</small>
+          <div className="divider">or use a username</div>
+        </>
+      )}
       <form
         className="credentials"
         onSubmit={(e) => {
@@ -103,14 +135,7 @@ export function Auth({ submit, busy }: { submit: (method: string, data: object) 
             placeholder="At least 12 characters"
           />
         </label>
-        {signup && (
-          <small>
-            Use a unique password and save it securely. This app has no email recovery.{' '}
-            {local
-              ? 'Processing stays on your computer.'
-              : 'Cloud documents and questions are processed through Netlify AI Gateway.'}
-          </small>
-        )}
+        {signup && <small>Save your password securely. Username accounts have no email recovery.</small>}
         <button className="primary" disabled={busy}>
           <LockKeyhole />
           {signup ? 'Create account' : 'Sign in'}
@@ -122,60 +147,49 @@ export function Auth({ submit, busy }: { submit: (method: string, data: object) 
     </>
   )
 }
-export function UsagePanel({ usage, signIn }: { usage?: Usage; signIn: () => void }) {
+export function UsagePanel({
+  count,
+  signed,
+  signIn,
+  choose,
+}: {
+  count: number
+  signed: boolean
+  signIn: () => void
+  choose: () => void
+}) {
   return (
     <div className="info">
-      {usage && local ? (
-        <p>
-          Your files and chats are saved on this computer. Ollama generates answers with Llama 3.2. Local
-          processing uses no Netlify credits.
-        </p>
-      ) : usage ? (
-        <>
-          <p>
-            Cloud uploads and questions share these limits across all DocMind users. Each attempt reserves one
-            operation.
-          </p>
-          {[
-            ['Today', usage.daily, DAILY_LIMIT],
-            ['This month', usage.monthly, MONTH_LIMIT],
-          ].map(([name, value, total]) => (
-            <div key={name}>
-              <strong>
-                {name} · {value} of {total}
-              </strong>
-              <progress value={value} max={+total} />
-            </div>
-          ))}
-          <small>
-            Resets at midnight UTC. These counters track app requests, not Netlify billing credits. At the
-            limit, answers switch to excerpts and uploads pause.
-          </small>
-          <p>
-            Text is sent through Netlify AI Gateway for indexing and answers. Your original files and the last
-            20 chats are saved in your account. Verify important answers against the sources.
-          </p>
-        </>
-      ) : (
-        <>
-          <p>
-            Guest mode stores your documents and chats in this browser. It searches for matching passages and
-            quotes them directly. Clearing browser storage removes your guest workspace.
-          </p>
-          <p>
-            {preview
-              ? 'Cloud accounts are paused for this preview. If your browser already has an on-device language model, DocMind uses it for cited answers. Otherwise, try the full Ollama edition from the private project.'
-              : local
-                ? 'Sign in to run Llama 3.2 and vector search on your computer.'
-                : 'Sign in for AI answers, semantic search and cloud storage. Guest files stay local until you upload them again while signed in.'}
-          </p>
-          {!preview && (
-            <button className="primary" onClick={signIn}>
-              <Cloud />
-              Sign in for {local ? 'Ollama' : 'cloud AI'}
-            </button>
-          )}
-        </>
+      <div>
+        <strong>
+          {signed ? (local ? 'Local workspace' : 'Cloud workspace') : 'Guest workspace'} · {count} of{' '}
+          {MAX_FILES} files
+        </strong>
+        <progress value={count} max={MAX_FILES} />
+      </div>
+      <p>
+        {!signed
+          ? 'Guest documents and chats live in this browser. Clearing site data removes them.'
+          : local
+            ? 'Your files and chats are saved on this computer.'
+            : 'Your documents and last 20 chats sync to your private account. Hosting, database and storage use regular Netlify credits.'}
+      </p>
+      <p>
+        Search quotes your sources for free. For generated answers, choose a local model or use your own API
+        key. DocMind uses no Netlify AI credits.
+      </p>
+      <p>
+        API providers receive your question, matching passages and recent context. Their API prices and limits
+        apply. Check important answers against the original sources.
+      </p>
+      <button className="primary" onClick={choose}>
+        Choose model
+      </button>
+      {!signed && !preview && (
+        <button className="detect" onClick={signIn}>
+          <Cloud size={17} />
+          Sign in to save a private workspace
+        </button>
       )}
     </div>
   )
@@ -331,11 +345,9 @@ export function Exchange({ turn, view }: { turn: Turn; view: (r: Passage) => voi
       <div className="response">
         <div className="row">
           <img src="/mark.svg" width={26} alt="" /> <b>DocMind AI</b>
-          <small>
+          <small className="truncate" title={turn.label}>
             {turn.mode === 'ai'
-              ? local
-                ? 'Llama 3.2'
-                : 'Cloud AI'
+              ? turn.label || 'AI answer'
               : turn.mode === 'device'
                 ? 'On-device AI'
                 : 'Source excerpts'}

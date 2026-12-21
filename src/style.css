@@ -907,8 +907,7 @@ footer small {
   }
 }
 @media (max-width: 580px) {
-  .top .rule,
-  .mode span {
+  .top .rule {
     display: none;
   }
   .top {
@@ -1015,4 +1014,177 @@ footer small {
     animation: none !important;
     transition: none !important;
   }
+}
+
+.mode {
+  min-width: 0;
+  max-width: 42%;
+  background: var(--tint);
+  color: var(--brand);
+  font-weight: 600;
+}
+.mode:hover {
+  filter: brightness(0.96);
+}
+.mode svg,
+.send,
+.response img,
+.response .row b {
+  flex-shrink: 0;
+}
+.google,
+.detect,
+.saved-key {
+  justify-content: center;
+  width: 100%;
+  font-size: 14px;
+  padding: 11px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  font-weight: 550;
+}
+.google:hover,
+.detect:hover,
+.saved-key:hover {
+  background: var(--soft);
+}
+.google-note {
+  display: block;
+  text-align: center;
+  margin-top: 8px;
+}
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 19px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.divider:before,
+.divider:after {
+  content: '';
+  height: 1px;
+  background: var(--border);
+  flex: 1;
+}
+.choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 15px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.tabs {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr 1fr;
+  gap: 3px;
+  padding: 4px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+.tabs button {
+  padding: 9px 0;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 550;
+  justify-content: center;
+  color: var(--copy);
+}
+.tabs button[aria-pressed='true'] {
+  background: var(--panel);
+  box-shadow: 0 1px 4px #15153316;
+  color: var(--brand);
+}
+.model-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+}
+.model-note > svg {
+  flex: none;
+  color: var(--brand);
+  margin-top: 2px;
+}
+.model-note p,
+.choices details,
+.choices small {
+  color: var(--copy);
+}
+.choices select {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 10px;
+  background: var(--panel);
+  font-weight: 450;
+  font-size: 14px;
+  margin-top: 6px;
+}
+.choices details {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.choices details p {
+  margin-top: 8px;
+}
+.choices code {
+  background: var(--soft);
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.choices summary {
+  cursor: pointer;
+  color: var(--brand);
+  font-weight: 550;
+}
+.disconnect {
+  color: var(--copy);
+  justify-content: center;
+  font-size: 13px;
+}
+.disconnect:hover {
+  color: var(--brand);
+}
+@media (max-width: 580px) {
+  .mode {
+    gap: 3px;
+    padding: 7px 5px;
+    font-size: 11px;
+    max-width: 38%;
+  }
+  .mode svg:first-child {
+    display: none;
+  }
+  .tabs button {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .tools .rule {
+    display: none;
+  }
+}
+@media (max-width: 370px) {
+  .tabs button svg {
+    display: none;
+  }
+  .pick {
+    gap: 4px;
+    padding: 7px 4px;
+  }
+  .tools {
+    gap: 3px;
+  }
+  .mode {
+    font-size: 10px;
+  }
+}
+
+.choices button:disabled {
+  opacity: 0.52;
+}
+.choices select:focus-visible {
+  outline: 3px solid #9168ff77;
+  outline-offset: 2px;
 }

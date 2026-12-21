@@ -1,16 +1,19 @@
 export const MAX_CHARS = 60000
 export const MAX_FILES = 10
 export const MAX_FILE_BYTES = 3 * 1024 * 1024
-export const DAILY_LIMIT = 20
-export const MONTH_LIMIT = 140
 export type Page = { page: number; text: string }
 export type Source = { id: string; name: string; pages: Page[]; size: number; sample?: boolean }
 export type Passage = Page & { id: string; name: string }
-export type Answer = { text: string; refs: Passage[]; mode: 'excerpts' | 'ai' | 'device'; notice?: string }
+export type Answer = {
+  text: string
+  refs: Passage[]
+  mode: 'excerpts' | 'ai' | 'device'
+  notice?: string
+  label?: string
+}
 export type Turn = Answer & { question: string }
 export type Chat = { id: string; turns: Turn[]; scope: string[] }
 export type Workspace = { docs: Source[]; chats: Chat[] }
-export type Usage = { daily: number; monthly: number }
 export function splitPages(pages: Page[]) {
   const result: Page[] = []
   for (const { page, text } of pages) {

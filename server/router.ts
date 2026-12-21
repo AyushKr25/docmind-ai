@@ -1,16 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { account, requireUser, Problem, type Query } from './account.ts'
-import { type AI } from './gateway.ts'
+import { account, googleAccount, requireUser, Problem, type Query } from './account.ts'
+import { listModels, connection, modelId, apiChoice, generate } from './gateway.ts'
+import { features, rank, cover, cited, services } from '../src/models.ts'
 import {
   splitPages,
   MAX_FILES,
   MAX_CHARS,
   MAX_FILE_BYTES,
-  DAILY_LIMIT,
-  MONTH_LIMIT,
   excerpts,
-  broad,
   type Source,
   type Passage,
   type Answer,
@@ -18,9 +16,8 @@ import {
 } from '../src/core.ts'
 
 export interface Services {
-  local?: boolean
+  identity?: () => Promise<{ id: string; provider?: string; email?: string } | null>
   query: Query
-  ai: AI
   files: {
     put: (key: string, bytes: ArrayBuffer) => Promise<unknown>
     read: (key: string) => Promise<ArrayBuffer | null>
@@ -35,25 +32,22 @@ const ask = z.object({
   question: z.string().trim().min(1).max(600),
   ids: z.array(z.uuid()).min(1).max(MAX_FILES),
   id: z.uuid(),
+  engine: z
+    .union([
+      apiChoice,
+      z.object({ provider: z.literal('search') }),
+      z.object({
+        provider: z.enum(['ollama', 'studio', 'browser']),
+        model: modelId,
+        text: z.string().max(8000),
+      }),
+    ])
+    .default({ provider: 'search' }),
 })
-const limits = () => [new Date().toISOString().slice(0, 10), new Date().toISOString().slice(0, 7)] as const
-async function usage(query: Query) {
-  const [day, month] = limits()
-  const data = await query('SELECT * FROM usage_counts WHERE period IN ($1,$2)', [day, month])
-  return {
-    daily: data.find((d) => d.period === day)?.used || 0,
-    monthly: data.find((d) => d.period === month)?.used || 0,
-  }
+function indexed(pages: Source['pages']) {
+  return JSON.stringify(splitPages(pages).map((p) => ({ ...p, embedding: features(p.text) })))
 }
-async function reserve(query: Query) {
-  const [row] = await query('SELECT reserve_request($1,$2,$3,$4) AS allowed', [
-    ...limits(),
-    DAILY_LIMIT,
-    MONTH_LIMIT,
-  ])
-  return row.allowed as boolean
-}
-async function upload(req: Request, owner: string, { query, files, ai, local }: Services) {
+async function upload(req: Request, owner: string, { query, files }: Services) {
   const data = await req.formData()
   const file = data.get('file')
   if (
@@ -69,20 +63,6 @@ async function upload(req: Request, owner: string, { query, files, ai, local }: 
     throw new Problem(400, 'Choose a shorter document.')
   const [count] = await query('SELECT count(*) AS n FROM documents WHERE owner=$1', [owner])
   if (+count.n >= MAX_FILES) throw new Problem(409, 'Remove a document first.')
-  if (!local && !(await reserve(query)))
-    throw new Problem(429, 'Cloud indexing limit reached. Use the guest workspace to work locally.')
-  let vectors: number[][]
-  try {
-    vectors = await ai.embed(parts.map((x) => x.text))
-  } catch (e) {
-    logIssue('embedding', e)
-    throw new Problem(
-      503,
-      local
-        ? 'Unable to index. Start Ollama with llama3.2:3b installed.'
-        : 'Cloud indexing is unavailable. Retry later or use guest mode.',
-    )
-  }
   const doc: Source = { id: randomUUID(), name: file.name.slice(-150), size: file.size, pages: content }
   const key = owner + '/' + doc.id
   await files.put(key, await file.arrayBuffer())
@@ -93,7 +73,7 @@ async function upload(req: Request, owner: string, { query, files, ai, local }: 
       doc.name,
       doc.size,
       JSON.stringify(content),
-      JSON.stringify(parts.map((p, i) => ({ ...p, embedding: vectors[i] }))),
+      indexed(content),
       MAX_FILES,
     ])
   } catch (e) {
@@ -103,53 +83,44 @@ async function upload(req: Request, owner: string, { query, files, ai, local }: 
   return doc
 }
 
-async function answer(owner: string, req: Request, { query, ai, local }: Services) {
-  const { id, question, ids } = ask.parse(await req.json())
+async function answer(owner: string, req: Request, { query }: Services) {
+  const { id, question, ids, engine } = ask.parse(await req.json())
   const docs = (await query(
-    'SELECT id,name,size,pages FROM documents WHERE owner=$1 AND id=ANY($2::uuid[])',
+    'SELECT id,name,size,pages,local_index FROM documents WHERE owner=$1 AND id=ANY($2::uuid[]) ORDER BY id',
     [owner, ids],
-  )) as Source[]
+  )) as (Source & { local_index: boolean })[]
   if (docs.length !== ids.length)
     throw new Problem(404, 'Selected documents are unavailable. Refresh your workspace.')
   const [chat] = await query('SELECT turns,scope FROM chats WHERE owner=$1 AND id=$2', [owner, id])
-  const prior = (chat?.turns || [])
+  const prior = (chat?.scope.every((id: string) => ids.includes(id)) ? chat.turns : [])
     .slice(-2)
     .map((t: Turn) => t.question + '\n' + t.text.slice(0, 400))
     .join('\n')
     .slice(-1400)
   let result: Answer
-  const fallback = (notice: string) => ({ ...excerpts(docs, question), notice })
-  if (!local && !(await reserve(query))) {
-    result = fallback('Cloud limit reached. Showing matching excerpts.')
+  if (engine.provider === 'search') result = excerpts(docs, question)
+  else if ('text' in engine) {
+    const refs = rank(docs, question)
+    result = cited(docs, question, refs, engine.text, services[engine.provider] + ' · ' + engine.model)
   } else {
-    try {
-      const [vector] = await ai.embed([question])
-      const refs = (await query(
-        'SELECT d.id,d.name,p.page,p.body AS text FROM passages p JOIN documents d ON p.document=d.id WHERE d.owner=$1 AND d.id=ANY($2::uuid[]) ORDER BY p.embedding <=> $3::vector LIMIT 5',
-        [owner, ids, JSON.stringify(vector)],
-      )) as Passage[]
-      if (broad(question)) {
-        for (const d of docs)
-          if (!refs.some((r) => r.id === d.id))
-            refs.push({ id: d.id, name: d.name, ...splitPages(d.pages)[0] })
-      }
-      const text = await ai.chat(question, refs, prior)
-      const markers = Array.from(text.matchAll(/\[(\d+)\]/g), (m) => Number(m[1]))
-      if (!text || markers.some((n) => n < 1 || n > refs.length))
-        result = fallback('Could not verify citations. Showing matching excerpts.')
-      else if (!markers.length && !text.includes('couldn’t find'))
-        result = fallback('No citations returned. Showing matching excerpts.')
-      else result = { mode: 'ai', text, refs: markers.length ? refs : [] }
-    } catch (e) {
-      logIssue('answer', e)
-      result = fallback('AI unavailable. Showing matching excerpts.')
-    }
+    for (const d of docs)
+      if (!d.local_index) await query('SELECT index_terms($1,$2,$3)', [owner, d.id, indexed(d.pages)])
+    const refs = cover(
+      docs,
+      question,
+      (await query(
+        'SELECT d.id,d.name,p.page,p.body AS text FROM passages p JOIN documents d ON p.document=d.id WHERE d.owner=$1 AND d.id=ANY($2::uuid[]) ORDER BY p.embedding <=> $3::vector, d.id, p.page LIMIT 5',
+        [owner, ids, JSON.stringify(features(question))],
+      )) as Passage[],
+    )
+    const output = await generate(engine, question, refs, prior)
+    result = cited(docs, question, refs, output, services[engine.provider] + ' · ' + engine.model)
   }
   const turn = { ...result, question }
   const scope = [...new Set([...(chat?.scope || []), ...ids])]
   const turns = [...(chat?.turns || []), turn].slice(-20)
   await query('SELECT save_chat($1,$2,$3,$4)', [owner, id, JSON.stringify(turns), scope])
-  return { chat: { id, turns, scope }, usage: await usage(query) }
+  return { chat: { id, turns, scope } }
 }
 
 function logIssue(where: string, error: unknown) {
@@ -169,12 +140,17 @@ export async function route(req: Request, svc: Services) {
       req.headers.get('x-docmind') !== '1'
     )
       return json({ error: 'Invalid request.' }, 403)
-    if (Number(req.headers.get('content-length')) > (action === 'upload' ? 4000000 : 8192))
+    if (Number(req.headers.get('content-length')) > (action === 'upload' ? 4000000 : 40000))
       return json({ error: 'Request too large.' }, 413)
     const { query, files } = svc
+    if (action === 'google') {
+      if (!svc.identity) throw new Problem(403, 'Google sign-in requires a Netlify deployment.')
+      return json({ ok: true }, 200, await googleAccount(query, await svc.identity()))
+    }
     if (['signup', 'login', 'logout'].includes(action))
       return json({ ok: true }, 200, await account(query, req, action))
     const { owner, username } = await requireUser(query, req)
+    if (action === 'models') return json({ models: await listModels(connection.parse(await req.json())) })
     if (action === 'workspace') {
       const docs = await query(
         'SELECT id,name,size,pages FROM documents WHERE owner=$1 ORDER BY created DESC',
@@ -184,9 +160,9 @@ export async function route(req: Request, svc: Services) {
         'SELECT id,turns,scope FROM chats WHERE owner=$1 ORDER BY updated DESC LIMIT 20',
         [owner],
       )
-      return json({ username, docs, chats, usage: await usage(query) })
+      return json({ username, docs, chats })
     }
-    if (action === 'upload') return json({ doc: await upload(req, owner, svc), usage: await usage(query) })
+    if (action === 'upload') return json({ doc: await upload(req, owner, svc) })
     if (action === 'ask') return json(await answer(owner, req, svc))
     const { id } = z.object({ id: z.uuid() }).parse(await req.json())
     if (action === 'delete-chat') {

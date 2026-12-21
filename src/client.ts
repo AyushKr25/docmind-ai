@@ -1,5 +1,5 @@
 import { get, set, del } from 'idb-keyval'
-import type { Workspace, Source, Usage, Chat } from './core.ts'
+import type { Workspace, Source, Chat } from './core.ts'
 import { samples } from './samples.ts'
 export const key = 'docmind-guest-v1'
 export const guest = async (): Promise<Workspace> => (await get(key)) ?? { docs: samples, chats: [] }
@@ -9,6 +9,8 @@ export async function api<T>(path: string, data: unknown = {}): Promise<T> {
   const response = await fetch('/api/' + path, {
     method: 'POST',
     headers: { 'X-DocMind': '1' },
+    redirect: 'error',
+    cache: 'no-store',
     body: data instanceof FormData ? data : JSON.stringify(data),
   })
   if (path === 'download' && response.ok) return (await response.blob()) as T
@@ -22,7 +24,7 @@ export async function api<T>(path: string, data: unknown = {}): Promise<T> {
   if (!response.ok) throw Error(result.error || 'Try again in a moment.')
   return result
 }
-export type Cloud = Workspace & { username: string; usage: Usage }
+export type Cloud = Workspace & { username: string }
 export const workspace = () => api<Cloud>('workspace')
 export async function download(doc: Source, cloud: boolean) {
   const blob = doc.sample

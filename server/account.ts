@@ -49,6 +49,24 @@ export async function account(query: Query, req: Request, action: string) {
   } else if (!existing || !timingSafeEqual(key, Buffer.from(existing.digest, 'hex'))) {
     throw new Problem(401, 'Incorrect username or password.')
   }
+  return session(query, owner)
+}
+
+export async function googleAccount(
+  query: Query,
+  user?: { id: string; provider?: string; email?: string } | null,
+) {
+  if (!user || user.provider !== 'google' || !user.id || !user.email)
+    throw new Problem(401, 'Sign in with Google and try again.')
+  const id = randomUUID()
+  // The reserved prefix is not a valid password-login username.
+  const [account] = await query(
+    'INSERT INTO accounts(id,username,salt,digest,identity_subject,display_name) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT(identity_subject) DO UPDATE SET display_name=excluded.display_name RETURNING id',
+    [id, '@google-' + id, secret(), secret(), user.id, user.email],
+  )
+  return session(query, account.id)
+}
+async function session(query: Query, owner: string) {
   const token = secret()
   await query('DELETE FROM sessions WHERE expires<=now()')
   await query('INSERT INTO sessions (token,owner) VALUES ($1,$2)', [digest(token), owner])
@@ -56,7 +74,7 @@ export async function account(query: Query, req: Request, action: string) {
 }
 export async function requireUser(query: Query, req: Request) {
   const [user] = await query(
-    'SELECT a.id,username FROM sessions s JOIN accounts a ON a.id=s.owner WHERE token=$1 AND expires>now()',
+    'SELECT a.id,coalesce(a.display_name,a.username) as username FROM sessions s JOIN accounts a ON a.id=s.owner WHERE token=$1 AND expires>now()',
     [readToken(req)],
   )
   if (!user) throw new Problem(401, 'Your session expired. Sign in again.')

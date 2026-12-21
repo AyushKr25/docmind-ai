@@ -2,7 +2,7 @@ import { getDatabase } from '@netlify/database'
 import { getStore } from '@netlify/blobs'
 import type { Config } from '@netlify/functions'
 import { route } from '../../server/router.ts'
-import { gateway } from '../../server/gateway.ts'
+import { getUser } from '@netlify/identity'
 export default async function handler(request: Request) {
   let db: ReturnType<typeof getDatabase> | undefined
   const files = getStore({ name: 'docmind-originals', consistency: 'strong' })
@@ -12,7 +12,7 @@ export default async function handler(request: Request) {
       if (db.driver === 'serverless') return db.httpClient.query(text, params ?? [])
       return (await db.pool.query(text, params)).rows
     },
-    ai: gateway,
+    identity: getUser,
     files: {
       put: (k, v) => files.set(k, v),
       read: (k) => files.get(k, { type: 'arrayBuffer' }),

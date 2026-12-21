@@ -5,13 +5,11 @@ import { homedir } from 'node:os'
 import { PGlite } from '@electric-sql/pglite'
 import { vector } from '@electric-sql/pglite-pgvector'
 import { route, type Services } from './router.ts'
-import { instructions, type AI } from './gateway.ts'
 
 const root = resolve(process.env.LOCALAPPDATA || homedir(), '.docmind-ai')
 const port = 4188
 const host = '127.0.0.1'
 const origin = 'http://' + host + ':' + port
-const model = 'llama3.2:3b'
 const folder = resolve(root, 'originals')
 await mkdir(folder, { recursive: true, mode: 0o700 })
 const db = new PGlite(resolve(root, 'pgdata'), { extensions: { vector } })
@@ -25,57 +23,9 @@ for (const name of (await readdir(migrations)).filter((f) => f.endsWith('.sql'))
     await tx.query('INSERT INTO local_migrations VALUES ($1)', [name])
   })
 }
-async function ollama(endpoint: string, options: object) {
-  const response = await fetch('http://127.0.0.1:11434/api/' + endpoint, {
-    method: 'POST',
-    body: JSON.stringify({ model, ...options }),
-    headers: { 'Content-Type': 'application/json' },
-    signal: AbortSignal.timeout(150000),
-  })
-  if (!response.ok) throw Error('Please start Ollama with llama3.2:3b installed.')
-  return response.json()
-}
-const ai: AI = {
-  async embed(inputs) {
-    // Llama's local runner is generation-only. Map terms into a sparse
-    // feature vector so local search needs no second model download.
-    return inputs.map((text) => {
-      const v = Array<number>(1536).fill(0)
-      const terms = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []
-      for (const term of terms) {
-        let index = 0
-        for (const ch of term.replace(/(ing|es|s)$/, ''))
-          index = (Math.imul(index, 31) + ch.charCodeAt(0)) >>> 0
-        v[index % v.length] += term.length > 3 ? 1 : 0.2
-      }
-      if (!terms.length) v[0] = 1
-      return v.map(Math.sqrt)
-    })
-  },
-  async chat(question, refs, prior) {
-    const r = await ollama('chat', {
-      stream: false,
-      options: { num_predict: 420, temperature: 0.1, num_ctx: 8192 },
-      messages: [
-        { role: 'system', content: instructions },
-        {
-          role: 'user',
-          content: JSON.stringify({
-            question,
-            prior,
-            passages: refs.map((p, i) => ({ index: i + 1, text: p.text.slice(0, 1000) })).slice(0, 6),
-          }),
-        },
-      ],
-    })
-    return r.message.content.trim()
-  },
-}
 const pathFor = (key: string) => resolve(folder, key.replace('/', '-'))
 const services: Services = {
   query: async (sql, args) => (await db.query<Record<string, unknown>>(sql, args)).rows,
-  ai,
-  local: true,
   files: {
     put: (k, v) => writeFile(pathFor(k), new Uint8Array(v), { mode: 0o600 }),
     remove: (k) => unlink(pathFor(k)),
@@ -142,7 +92,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(500).end()
   }
 })
-server.listen(port, host, () => console.log('DocMind with Ollama ready at ' + origin))
+server.listen(port, host, () => console.log('DocMind ready at ' + origin))
 async function stop() {
   server.close()
   await db.close()
